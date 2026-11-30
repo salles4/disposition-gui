@@ -89,30 +89,8 @@ def get_random_gate(role):
     return random.choice(active) if active else 1
 
 
-MOTORCYCLE_PATTERNS = [
-    re.compile(r"^\d{4}[A-Z]{2}$"),            # Legacy MC (e.g., 2724SO)
-    re.compile(r"^[A-Z]{2}\d{5}$"),            # 2 Letters, 5 Numbers (AB12345)
-    re.compile(r"^[A-Z]{3}\d{5}$"),            # 3 Letters, 5 Numbers (ABC12345)
-    re.compile(r"^[A-Z]\d{5}[A-Z]$"),          # 1 Letter, 5 Numbers, 1 Letter (N12345A)
-    re.compile(r"^\d{3}[A-Z]{3}$"),            # 3 Numbers, 3 Letters (123ABC)
-    re.compile(r"^[A-Z]\d{3}[A-Z]{2}$"),       # A 123 BC
-    re.compile(r"^[A-Z]{2}\d{3}[A-Z]$"),       # AB 123 C
-    re.compile(r"^\d[A-Z]{3}\d{2}$"),          # 1 ABC 23
-    re.compile(r"^[A-Z]\d{4}[A-Z]$"),          # A 1234 C
-    re.compile(r"^[A-Z]\d[A-Z]\d{3}$"),        # A 1 C 234
-    re.compile(r"^[A-Z]{2}\d{2}[A-Z]\d{2}$"),  # A 12 C 34
-]
-
-CAR_PATTERNS = [
-    re.compile(r"^[A-Z]{3}\d{4}$"),            # 3 Letters, 4 Numbers (ABC1234)
-    re.compile(r"^[A-Z]{3}\d{3}$"),            # 3 Letters, 3 Numbers (WFU799)
-    re.compile(r"^[A-Z]{2}\d{4}$"),            # 2 Letters, 4 Numbers (SE1234)
-    re.compile(r"^[A-Z]\d{4}$"),               # 1 Letter, 4 Numbers (Legacy Conduction)
-    re.compile(r"^\d{11}$"),                   # 11-Digit MV File Number
-    re.compile(r"^\d{10}$"),                   # 10-Digit MV File Number
-    re.compile(r"^\d{1,2}$"),                  # 1 to 2 Digit Government Protocol Keys
-    re.compile(r"^\d{7}$"),                    # 7-Digit Diplomatic Plates
-]
+# Single source for the plate formats
+from scripts.disposition import MOTORCYCLE_PATTERNS, CAR_PATTERNS
 
 def is_valid_plate_format(plate: str) -> bool:
     """Accepts a plate number string (with or without spaces/hyphens) and returns True if valid."""

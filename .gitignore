@@ -43,3 +43,4 @@ __screenshots__/
 # Never commit it, so a git pull can't replace a site's settings.
 data/*
 scripts/__pycache__/*
+docs/*

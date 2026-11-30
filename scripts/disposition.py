@@ -28,9 +28,14 @@ import re
 # Below this a read is a low vehicle score, per the flowchart.
 DEFAULT_MIN_CONFIDENCE = 80
 
+# Plate formats checked against the LTO formats (Wikipedia, Nov 2026).
+# Some formats are on both lists, cars and motorcycles share them. The read's
+# vehicle type decides which list is used, see _format_check.
+# Keep vehiclePatterns.js in sync with these lists.
 MOTORCYCLE_PATTERNS = [
     re.compile(r"^\d{4}[A-Z]{2}$"),       # Legacy MC (e.g., 2724SO)
-    re.compile(r"^[A-Z]{2}\d{5}$"),       # 2 Letters, 5 Numbers (AB12345)
+    re.compile(r"^[A-Z]{2}\d{4}$"),       # AB 1234, 1981 series and 2014 replacement (UR2705)
+    re.compile(r"^[A-Z]{2}\d{5}$"),       # 2 Letters, 5 Numbers, 2014-2016 (AB12345)
     re.compile(r"^[A-Z]{3}\d{5}$"),       # 3 Letters, 5 Numbers (ABC12345)
     re.compile(r"^[A-Z]\d{5}[A-Z]$"),     # 1 Letter, 5 Numbers, 1 Letter (N12345A)
     re.compile(r"^\d{3}[A-Z]{3}$"),       # 3 Numbers, 3 Letters (123ABC)
@@ -40,21 +45,26 @@ MOTORCYCLE_PATTERNS = [
     re.compile(r"^[A-Z]\d{4}[A-Z]$"),     # A 1234 C
     re.compile(r"^[A-Z]\d[A-Z]\d{3}$"),   # A 1 C 234
     re.compile(r"^[A-Z]\d{2}[A-Z]\d{2}$"),  # A 12 C 34
+    re.compile(r"^\d[A-Z]{2}\d{3}$"),     # 1 NA 234, yellow public tricycle 2025
 ]
 
 CAR_PATTERNS = [
     # Standard 4-Wheel MV Formats
     re.compile(r"^[A-Z]{3}\d{4}$"),       # 3 Letters, 4 Numbers (ABC1234)
     re.compile(r"^[A-Z]{3}\d{3}$"),       # 3 Letters, 3 Numbers (WFU799)
-    re.compile(r"^[A-Z]{2}\d{4}$"),       # 2 Letters, 4 Numbers (Government/Electric/Conduction SE1234)
+    re.compile(r"^[A-Z]{3}\d{2}$"),       # 3 Letters, 2 Numbers, vanity (ABC12)
+    re.compile(r"^[A-Z]{2}\d{4}$"),       # 2 Letters, 4 Numbers (Government/Electric, Conduction 2003-2017 SE1234)
     # Conduction Stickers & Temporary Plates
+    re.compile(r"^[A-Z]{2}\d{3}$"),       # Conduction 2026-present (AB123)
+    re.compile(r"^[A-Z]{2}\d{3}[A-Z]$"),  # Conduction 2023-2026 (AB123C)
+    re.compile(r"^[A-Z]\d[A-Z]\d{3}$"),   # Conduction 2017-2023 (A1B234)
     re.compile(r"^[A-Z]\d{4}$"),          # 1 Letter, 4 Numbers (Legacy Conduction)
     # LTO MV File Numbers (Temporary registrations)
     re.compile(r"^\d{11}$"),              # 11-Digit Pure Numerical File Block
     re.compile(r"^\d{10}$"),              # 10-Digit Pure Numerical File Block
     # Protocol & Diplomatic Formats
-    re.compile(r"^\d{1,2}$"),             # 1 to 2 Digit Government Protocol Keys
-    re.compile(r"^\d{7}$"),               # 7-Digit Diplomatic Plates
+    re.compile(r"^(?:[1-9]|1[0-7])$"),    # Protocol plates 1 to 17
+    re.compile(r"^\d{7}$"),               # 7-Digit Diplomatic Plates (003 0045)
 ]
 
 
@@ -111,7 +121,7 @@ def _format_check(source, read):
         return _result("Car LP", "SYSTEM", source, plate, "Valid Format and Type")
     if is_motorcycle_plate:
         return _result("Ticket", "TICKET", source, plate, "Type Mismatch (Motorcycle plate on Car)", "Type mismatch")
-    return _result("Ticket", "TICKET", source, plate, "Invalid Car Format (Expected: ABC1234, WFU799, SE1234, etc.)", "Wrong plate format")
+    return _result("Ticket", "TICKET", source, plate, "Invalid Car Format (Expected: ABC1234, WFU799, SE1234, AB123, etc.)", "Wrong plate format")
 
 
 def decide_disposition(record, min_confidence=DEFAULT_MIN_CONFIDENCE):

@@ -43,16 +43,68 @@
         <div
           v-for="kpi in kpiCards"
           :key="kpi.key"
-          :class="['stat-card', kpi.cls]"
+          :class="['stat-card', kpi.cls, { 'stat-clickable': kpi.onClick, 'stat-active': kpi.active }]"
           :data-tip="kpi.tip"
           :aria-label="`${kpi.tip}: ${kpi.value}`"
+          :role="kpi.onClick ? 'button' : undefined"
+          :aria-pressed="kpi.onClick ? String(!!kpi.active) : undefined"
           tabindex="0"
+          @click="kpi.onClick?.()"
+          @keydown.enter.prevent="kpi.onClick?.()"
+          @keydown.space.prevent="kpi.onClick?.()"
         >
           <span :class="['mdi', kpi.icon, 'icon']"></span>
           <div class="stat-details">
             <span class="stat-value">{{ kpi.value }}</span>
           </div>
         </div>
+      </div>
+    </div>
+
+    <!-- Per-gate breakdown, opened from the By Gate card. Clicking a gate filters the table to it. -->
+    <div v-if="showGateBreakdown" class="gate-breakdown-card">
+      <div class="gate-breakdown-header">
+        <span class="mdi mdi-boom-gate-outline"></span> By Gate
+        <span class="gate-breakdown-hint">{{ selectedGate === 'ALL' ? 'Click a gate to filter the table' : 'Click the highlighted gate to show all gates' }}</span>
+      </div>
+      <div class="gate-breakdown-scroll">
+        <table class="gate-breakdown-table">
+          <thead>
+            <tr>
+              <th>Gate</th>
+              <th>Direction</th>
+              <th class="num">Rows</th>
+              <th class="num">Cars / Motor</th>
+              <th class="num">Ticket %</th>
+              <th>Top Ticket Reason</th>
+              <th class="num">Median Barrier</th>
+              <th class="num">Slowest 10%</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-if="gateBreakdown.length === 0">
+              <td colspan="8" class="text-muted">No rows</td>
+            </tr>
+            <tr
+              v-for="g in gateBreakdown"
+              :key="g.key"
+              :class="{ 'gate-row-clickable': g.filterValue, 'gate-row-active': g.filterValue && selectedGate === g.filterValue }"
+              :tabindex="g.filterValue ? 0 : undefined"
+              :title="g.filterValue ? '' : 'This gate is not in the Terminals & Cameras setup, so it cannot be filtered'"
+              @click="toggleGateFilter(g)"
+              @keydown.enter.prevent="toggleGateFilter(g)"
+            >
+              <td class="text-bold">{{ g.label }}</td>
+              <td class="text-muted" style="text-transform: capitalize;">{{ g.direction }}</td>
+              <td class="num">{{ g.total }}</td>
+              <td class="num">{{ g.cars }} / {{ g.motorcycles }}</td>
+              <td class="num">{{ getPercentage(g.tickets, g.total) }} <span class="text-muted">({{ g.tickets }})</span></td>
+              <td class="text-muted">{{ g.topReason || '—' }}</td>
+              <td class="num">{{ g.barrier.n ? formatSeconds(g.barrier.median) : '—' }}</td>
+              <td class="num">{{ g.barrier.n ? `≥ ${formatSeconds(g.barrier.p90)}` : '—' }}</td>
+            </tr>
+          </tbody>
+        </table>
       </div>
     </div>
 
@@ -119,7 +171,7 @@
               <option value="ALL">Any</option>
               <option value="FRONT">No Front Camera</option>
               <option value="BACK">No Back Camera</option>
-              <option value="HCP">No HikCentral</option>
+              <!-- <option value="HCP">No HikCentral</option> -->
               <!-- <option value="ADMIN">No Admin Read</option> -->
               <option value="SERVER">No Server Read</option>
               <option value="COMPLETE">All Sources Present</option>
@@ -157,10 +209,15 @@
           </div>
 
           <div class="filter-group">
-            <span class="filter-label"><span class="mdi mdi-sort-clock-descending"></span> Sort Time:</span>
-            <select v-model="sortOrderTime" class="select-premium">
-              <option value="DESC">Newest First</option>
-              <option value="ASC">Oldest First</option>
+            <span class="filter-label"><span class="mdi mdi-sort"></span> Sort By:</span>
+            <select v-model="sortKey" @change="sortDir = SORT_COLUMNS[sortKey].defaultDir" class="select-premium" aria-label="Sort by">
+              <optgroup v-for="group in SORT_GROUPS" :key="group.label" :label="group.label">
+                <option v-for="opt in group.options" :key="opt.key" :value="opt.key">{{ opt.label }}</option>
+              </optgroup>
+            </select>
+            <select v-model="sortDir" class="select-premium" aria-label="Sort direction">
+              <option value="DESC">{{ SORT_DIR_LABELS[SORT_COLUMNS[sortKey].kind].DESC }}</option>
+              <option value="ASC">{{ SORT_DIR_LABELS[SORT_COLUMNS[sortKey].kind].ASC }}</option>
             </select>
           </div>
 
@@ -172,15 +229,25 @@
 
         <!-- Right Section: Search & Export Actions -->
         <div class="filter-right-section">
+          <select v-model="searchMode" class="select-premium search-mode-select" aria-label="Search mode" title="Plate: text in the plate. Format: X = letter, N = number">
+            <option value="plate">Plate</option>
+            <option value="format">Format</option>
+          </select>
           <div class="search-box-wrapper">
-            <span class="mdi mdi-magnify search-icon"></span>
-            <input 
-              type="text" 
-              v-model="searchQuery" 
-              placeholder="Search Target Plate..." 
+            <span :class="['mdi', searchMode === 'format' ? 'mdi-form-textbox' : 'mdi-magnify', 'search-icon']"></span>
+            <input
+              type="text"
+              v-model="searchQuery"
+              :placeholder="searchMode === 'format' ? 'Format, e.g. XXX NNNN' : 'Search Target Plate...'"
+              :list="searchMode === 'format' ? 'plate-format-list' : undefined"
+              :title="searchMode === 'format' ? 'X = letter, N = number, ? = any one character, * = any characters. Other characters must match exactly.' : ''"
+              :aria-label="searchMode === 'format' ? 'Plate format' : 'Search plate'"
               class="search-input"
             />
-            <button v-if="searchQuery" @click="searchQuery = ''" class="clear-search-btn">&times;</button>
+            <button v-if="searchQuery" @click="searchQuery = ''" class="clear-search-btn" aria-label="Clear search">&times;</button>
+            <datalist id="plate-format-list">
+              <option v-for="f in PLATE_FORMAT_PRESETS" :key="f.format" :value="f.format">{{ f.label }}</option>
+            </datalist>
           </div>
 
           <button @click="exportToExcel" class="btn-export">
@@ -198,7 +265,9 @@
               <th><span class="mdi mdi-key-variant"></span> {{ splitExitLayout ? 'Entry Plate Key' : 'Target Plate Key' }}</th>
               <th class="col-header-front"><span class="mdi mdi-camera"></span> Front Camera</th>
               <th class="col-header-back"><span class="mdi mdi-camera-rear"></span> Back Camera</th>
+              <!-- HikCentral column, hidden for now
               <th class="col-header-hik"><span class="mdi mdi-server-network"></span> HikCentral Data</th>
+              -->
               <!-- Admin Read column replaced by Server Read (/plate-no lookup)
               <th class="col-header-ops"><span class="mdi mdi-account-shield"></span> Admin Read</th>
               -->
@@ -216,7 +285,7 @@
           <!-- Rows slide in, and glide into place when new ones are inserted or filters change -->
           <TransitionGroup tag="tbody" name="row">
             <tr v-if="visibleComparisonList.length === 0" key="__empty__">
-              <td :colspan="splitExitLayout ? 8 : 7" class="no-data-row">
+              <td :colspan="splitExitLayout ? 7 : 6" class="no-data-row">
                 <span v-if="searchQuery" class="mdi mdi-database-search" style="margin-right: 6px;"></span>
                 <span v-else class="mdi mdi-loading mdi-spin" style="margin-right: 6px;"></span>
                 {{ searchQuery ? 'No records match search filter' : 'Awaiting vehicle streaming payloads...' }}
@@ -291,6 +360,7 @@
                 </Transition>
               </td>
               
+              <!-- HikCentral cell, hidden for now
               <td class="col-cell-hik">
                 <Transition name="cell-fade" mode="out-in">
                 <div v-if="row.hikcentral" class="source-cell-block">
@@ -305,6 +375,7 @@
                 <span v-else class="text-muted">— Missing —</span>
                 </Transition>
               </td>
+              -->
 
               <!-- Admin Read cell, replaced by Server Read below
               <td class="col-cell-ops">
@@ -676,7 +747,6 @@ const selectedResult = ref('ALL')
 const selectedVehicleType = ref('ALL')
 const selectedConfidence = ref('ALL')
 const selectedRouting = ref('ALL')
-const sortOrderTime = ref('DESC')
 const excludeUnknown = ref(false)
 const selectedDirection = ref('ALL')
 const selectedGate = ref('ALL')
@@ -1054,7 +1124,149 @@ watch(terminals, (list) => {
   if (!exists) selectedGate.value = 'ALL'
 })
 
-const kpiFilteredList = computed(() => {
+// Sort options for the filter bar. Columns hold several values (plate, type, confidence, time),
+// so each value is its own option. kind picks the direction labels; defaultDir applies when the option is picked.
+const parseConfidence = (camera) => {
+  const confidence = parseFloat(camera?.confidence)
+  return Number.isNaN(confidence) ? null : confidence
+}
+const parseOptionalTime = (value) => value ? parseServerTime(value) : null
+const getCameraConfidences = (row) => [parseConfidence(row.front_camera), parseConfidence(row.back_camera)].filter(v => v !== null)
+const getBestConfidence = (row) => {
+  const values = getCameraConfidences(row)
+  return values.length ? Math.max(...values) : null
+}
+// Lowest score of the camera reads; a row with one read uses that read
+const getWorstConfidence = (row) => {
+  const values = getCameraConfidences(row)
+  return values.length ? Math.min(...values) : null
+}
+
+// Car or motorcycle per row: the chosen camera's read decides, else the front read, then the back read
+const getRowVehicleType = (row) => {
+  const type = String(getChosenRead(row)?.vehicle_type || row.front_camera?.vehicle_type || row.back_camera?.vehicle_type || '').toUpperCase()
+  if (type.includes('MOTOR')) return 'motorcycle'
+  if (type.includes('CAR')) return 'car'
+  return null
+}
+
+// Plate format search: X = letter, N = number, ? = any one character, * = any characters.
+// Spaces and hyphens are ignored on both sides; other characters must match exactly (e.g. SXX NNNN).
+const searchMode = ref('plate')
+const cleanPlateText = (value) => String(value || '').toUpperCase().replace(/[\s-]+/g, '')
+const plateFormatRegex = computed(() => {
+  if (searchMode.value !== 'format') return null
+  const format = cleanPlateText(searchQuery.value)
+  if (!format) return null
+  const body = [...format].map(ch => {
+    if (ch === 'X') return '[A-Z]'
+    if (ch === 'N') return '\\d'
+    if (ch === '?') return '[A-Z0-9]'
+    if (ch === '*') return '[A-Z0-9]*'
+    return ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  }).join('')
+  return new RegExp(`^${body}$`)
+})
+// Suggestions shown while typing a format
+const PLATE_FORMAT_PRESETS = [
+  { format: 'XXX NNNN', label: 'Car, current (ABC 1234)' },
+  { format: 'XXX NNN', label: 'Car, 1981 series / vanity (ABC 123)' },
+  { format: 'XXX NN', label: 'Car, vanity (ABC 12)' },
+  { format: 'XX NNNN', label: 'Car conduction 2003-2017 / Motorcycle 1981 (AB 1234)' },
+  { format: 'XX NNN', label: 'Car conduction 2026+ (AB 123)' },
+  { format: 'XX NNN X', label: 'Car conduction 2023-2026 / Motorcycle (AB 123 C)' },
+  { format: 'XN XNNN', label: 'Car conduction 2017-2023 / Motorcycle (A1 B234)' },
+  { format: 'NNN XXX', label: 'Motorcycle (123 ABC)' },
+  { format: 'XX NNNNN', label: 'Motorcycle 2014-2016 (AB 12345)' },
+  { format: 'X NNN XX', label: 'Motorcycle (A 123 BC)' },
+  { format: 'X NNNN X', label: 'Motorcycle (A 1234 C)' },
+  { format: 'X NN X NN', label: 'Motorcycle (A 12 C 34)' },
+  { format: 'N XXX NN', label: 'Motorcycle (1 ABC 23)' },
+  { format: 'N XX NNN', label: 'Tricycle, yellow 2025 (1 NA 234)' },
+  { format: 'NNN NNNN', label: 'Diplomatic (003 0045)' },
+  { format: 'NN', label: 'Protocol, 2 digits' },
+]
+
+// Barrier gap summary: median, slowest-10% cutoff (nearest rank) and average
+const getGapStats = (values) => {
+  const gaps = values.slice().sort((a, b) => a - b)
+  const n = gaps.length
+  if (!n) return { n: 0, median: null, p90: null, average: null }
+  return {
+    n,
+    median: n % 2 ? gaps[(n - 1) / 2] : (gaps[n / 2 - 1] + gaps[n / 2]) / 2,
+    p90: gaps[Math.ceil(n * 0.9) - 1],
+    average: gaps.reduce((sum, gap) => sum + gap, 0) / n,
+  }
+}
+const formatSeconds = (value) => `${Number.isInteger(value) ? value : value.toFixed(1)}s`
+// Ticket rows saved before short reasons existed fall back to the full reason
+const getTicketReasonLabel = (row) => getTicketShortReason(row) || row.decision_reason || 'Other'
+
+const SORT_GROUPS = [
+  { label: 'Time', options: [
+    { key: 'time', label: 'Detection Time', kind: 'time', defaultDir: 'DESC', value: (row) => new Date(row.first_seen || 0).getTime() },
+    { key: 'frontTime', label: 'Front Camera Time', kind: 'time', defaultDir: 'DESC', value: (row) => parseOptionalTime(row.front_camera?.timestamp) },
+    { key: 'backTime', label: 'Back Camera Time', kind: 'time', defaultDir: 'DESC', value: (row) => parseOptionalTime(row.back_camera?.timestamp) },
+    { key: 'barrierOpen', label: 'Barrier Open Time', kind: 'time', defaultDir: 'DESC', value: (row) => parseOptionalTime(row.barrier?.barrier_open_at) },
+    { key: 'barrier', label: 'Barrier Time (gap)', kind: 'number', defaultDir: 'DESC', value: (row) => getBarrierGapSeconds(row) },
+  ] },
+  { label: 'Plate', options: [
+    { key: 'plate', label: 'Plate Key', kind: 'text', defaultDir: 'ASC', value: (row) => getRowPlate(row) },
+    { key: 'frontPlate', label: 'Front Camera Plate', kind: 'text', defaultDir: 'ASC', value: (row) => row.front_camera?.plate },
+    { key: 'backPlate', label: 'Back Camera Plate', kind: 'text', defaultDir: 'ASC', value: (row) => row.back_camera?.plate },
+  ] },
+  { label: 'Confidence', options: [
+    { key: 'bestConf', label: 'Best Confidence', kind: 'number', defaultDir: 'DESC', value: getBestConfidence },
+    { key: 'worstConf', label: 'Worst Confidence', kind: 'number', defaultDir: 'ASC', value: getWorstConfidence },
+    { key: 'frontConf', label: 'Front Camera Confidence', kind: 'number', defaultDir: 'DESC', value: (row) => parseConfidence(row.front_camera) },
+    { key: 'backConf', label: 'Back Camera Confidence', kind: 'number', defaultDir: 'DESC', value: (row) => parseConfidence(row.back_camera) },
+  ] },
+  { label: 'Vehicle Type', options: [
+    { key: 'frontType', label: 'Front Camera Type', kind: 'text', defaultDir: 'ASC', value: (row) => row.front_camera?.vehicle_type },
+    { key: 'backType', label: 'Back Camera Type', kind: 'text', defaultDir: 'ASC', value: (row) => row.back_camera?.vehicle_type },
+  ] },
+  { label: 'Result', options: [
+    { key: 'disposition', label: 'Disposition', kind: 'text', defaultDir: 'ASC', value: (row) => row.disposition },
+    { key: 'chosenCamera', label: 'Chosen Camera', kind: 'text', defaultDir: 'ASC', value: (row) => row.chosen_camera },
+    { key: 'process', label: 'Process', kind: 'text', defaultDir: 'ASC', value: (row) => getTicketingDecision(row) },
+    { key: 'ticketReason', label: 'Ticket Reason', kind: 'text', defaultDir: 'ASC', value: (row) => getTicketingDecision(row) === 'TICKET' ? getTicketReasonLabel(row) : null },
+  ] },
+  { label: 'Location', options: [
+    { key: 'location', label: 'Terminal / Gate', kind: 'text', defaultDir: 'ASC', value: (row) => getRowLocationLabel(row) },
+    { key: 'direction', label: 'Direction', kind: 'text', defaultDir: 'ASC', value: (row) => getRowDirection(row) },
+  ] },
+]
+const SORT_COLUMNS = Object.fromEntries(SORT_GROUPS.flatMap(group => group.options).map(opt => [opt.key, opt]))
+const SORT_DIR_LABELS = {
+  time: { DESC: 'Newest First', ASC: 'Oldest First' },
+  number: { DESC: 'Highest First', ASC: 'Lowest First' },
+  text: { ASC: 'A → Z', DESC: 'Z → A' },
+}
+const isMissingSortValue = (value) => value == null || value === '' || Number.isNaN(value)
+const compareSortValues = (a, b) => (typeof a === 'number' && typeof b === 'number')
+  ? a - b
+  : String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' })
+
+// Remember the viewer's sort per browser
+const SORT_STORAGE_KEY = 'comparison_sort'
+const readSavedSort = () => {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SORT_STORAGE_KEY) || 'null')
+    if (saved && SORT_COLUMNS[saved.key] && ['ASC', 'DESC'].includes(saved.dir)) return saved
+  } catch { /* storage unavailable or bad value */ }
+  return { key: 'time', dir: 'DESC' }
+}
+const savedSort = readSavedSort()
+const sortKey = ref(savedSort.key)
+const sortDir = ref(savedSort.dir)
+watch([sortKey, sortDir], ([key, dir]) => {
+  try { localStorage.setItem(SORT_STORAGE_KEY, JSON.stringify({ key, dir })) } catch { /* storage unavailable */ }
+})
+
+// Every filter except Process. The KPIs read this list, so clicking the Ticket card (which sets Process)
+// filters the table without turning Ticket % into 100%.
+const baseFilteredList = computed(() => {
   let list = comparisonList.value
 
   // 0. Filter out UNKNOWN plates if excludeUnknown is active
@@ -1086,7 +1298,9 @@ const kpiFilteredList = computed(() => {
         case 'ADMIN': return !row.core_event
         case 'SERVER': return !hasNormalServerRecord(row)
         // case 'COMPLETE': return row.front_camera && row.back_camera && row.hikcentral && row.core_event
-        case 'COMPLETE': return row.front_camera && row.back_camera && row.hikcentral && hasNormalServerRecord(row)
+        // case 'COMPLETE': return row.front_camera && row.back_camera && row.hikcentral && hasNormalServerRecord(row)
+        // HikCentral column hidden, so it no longer counts as a source
+        case 'COMPLETE': return row.front_camera && row.back_camera && hasNormalServerRecord(row)
         default: return true
       }
     })
@@ -1116,16 +1330,11 @@ const kpiFilteredList = computed(() => {
     })
   }
 
-  // 3. Filter by Routing Decision
-  if (selectedRouting.value !== 'ALL') {
-    list = list.filter(row => {
-      const decision = getTicketingDecision(row)
-      return decision === selectedRouting.value
-    })
-  }
-
-  // 4. Filter by Search Query
-  if (searchQuery.value.trim()) {
+  // 3. Filter by Search Query: a plate format matches the row's plate as a whole, plain text matches anywhere
+  if (plateFormatRegex.value) {
+    const format = plateFormatRegex.value
+    list = list.filter(row => format.test(cleanPlateText(getRowPlate(row))))
+  } else if (searchMode.value === 'plate' && searchQuery.value.trim()) {
     const query = searchQuery.value.trim().toUpperCase()
     list = list.filter(row => {
       const plate = `${row.plate_key || ''} ${row.chosen_plate || ''}`.toUpperCase()
@@ -1136,13 +1345,24 @@ const kpiFilteredList = computed(() => {
   return list
 })
 
+// Process filter on top of the base filters
+const kpiFilteredList = computed(() => {
+  if (selectedRouting.value === 'ALL') return baseFilteredList.value
+  return baseFilteredList.value.filter(row => getTicketingDecision(row) === selectedRouting.value)
+})
+
 const activeStats = computed(() => {
-  const stats = { total: 0, ticketRouted: 0, checkEligible: 0, checked: 0, exitCheckEligible: 0, exitChecked: 0, barrierGaps: [] }
-  kpiFilteredList.value.forEach(row => {
+  const stats = { total: 0, ticketRouted: 0, ticketReasons: {}, cars: 0, motorcycles: 0, checkEligible: 0, checked: 0, exitCheckEligible: 0, exitChecked: 0, barrierGaps: [] }
+  baseFilteredList.value.forEach(row => {
     stats.total++
+    const vehicleType = getRowVehicleType(row)
+    if (vehicleType === 'car') stats.cars++
+    else if (vehicleType === 'motorcycle') stats.motorcycles++
     const isTicket = getTicketingDecision(row) === 'TICKET'
     if (isTicket) {
       stats.ticketRouted++
+      const reason = getTicketReasonLabel(row)
+      stats.ticketReasons[reason] = (stats.ticketReasons[reason] || 0) + 1
     }
     // server_saved stays empty until the check has run, so rows still waiting don't drag the percentage down
     if (!isTicket && row.server_saved != null) {
@@ -1160,6 +1380,54 @@ const activeStats = computed(() => {
   return stats
 })
 
+// Per-gate breakdown (same filters as the KPIs). Remembered open/closed per browser.
+const GATE_BREAKDOWN_OPEN_KEY = 'comparison_gate_breakdown_open'
+const showGateBreakdown = ref((() => {
+  try { return localStorage.getItem(GATE_BREAKDOWN_OPEN_KEY) === '1' } catch { return false }
+})())
+const toggleGateBreakdown = () => {
+  showGateBreakdown.value = !showGateBreakdown.value
+  try { localStorage.setItem(GATE_BREAKDOWN_OPEN_KEY, showGateBreakdown.value ? '1' : '0') } catch { /* storage unavailable */ }
+}
+// Gates in the Terminals & Cameras setup; only these can be picked in the Terminal filter
+const configuredGateIds = computed(() => new Set(terminals.value.flatMap(t => (t.gates || []).map(g => g.id))))
+const gateBreakdown = computed(() => {
+  const groups = new Map()
+  baseFilteredList.value.forEach(row => {
+    const gateId = getRowGateId(row)
+    const label = getRowLocationLabel(row) || 'Unknown Gate'
+    const key = `${row.terminal_id ?? ''}|${gateId ?? ''}|${label}`
+    let g = groups.get(key)
+    if (!g) {
+      // Same rule as the Terminal filter: the row needs a terminal and its gate must be configured
+      const filterable = row.terminal_id != null && gateId != null && configuredGateIds.value.has(gateId)
+      g = { key, label, direction: getRowDirection(row), filterValue: filterable ? `G${gateId}` : null, total: 0, cars: 0, motorcycles: 0, tickets: 0, reasons: {}, gaps: [] }
+      groups.set(key, g)
+    }
+    g.total++
+    const vehicleType = getRowVehicleType(row)
+    if (vehicleType === 'car') g.cars++
+    else if (vehicleType === 'motorcycle') g.motorcycles++
+    if (getTicketingDecision(row) === 'TICKET') {
+      g.tickets++
+      const reason = getTicketReasonLabel(row)
+      g.reasons[reason] = (g.reasons[reason] || 0) + 1
+    }
+    const gap = getBarrierGapSeconds(row)
+    if (gap !== null) g.gaps.push(gap)
+  })
+  return [...groups.values()]
+    .map(g => {
+      const top = Object.entries(g.reasons).sort((a, b) => b[1] - a[1])[0]
+      return { ...g, topReason: top ? `${top[0]} (${top[1]})` : '', barrier: getGapStats(g.gaps) }
+    })
+    .sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }))
+})
+const toggleGateFilter = (g) => {
+  if (!g.filterValue) return
+  selectedGate.value = selectedGate.value === g.filterValue ? 'ALL' : g.filterValue
+}
+
 const getPercentage = (count, total) => {
   if (!total) return '0.0%'
   return ((count / total) * 100).toFixed(1) + '%'
@@ -1167,13 +1435,56 @@ const getPercentage = (count, total) => {
 
 const kpiCards = computed(() => {
   const s = activeStats.value
-  const gaps = s.barrierGaps
-  const barrierValue = (seconds) => gaps.length ? `${seconds()}s` : '—'
+  const shown = filteredComparisonList.value.length
+
+  // Total: clicking clears the Process filter
+  const processFiltered = selectedRouting.value !== 'ALL'
+  const totalTip = processFiltered
+    ? `Total Rows (showing ${shown})\nClick to show all processes`
+    : (shown !== s.total ? `Total Rows (showing ${shown})` : 'Total Rows')
+
+  // Ticket %: popup lists the reasons, most common first; clicking shows only tickets
+  const reasons = Object.entries(s.ticketReasons).sort((a, b) => b[1] - a[1])
+  const ticketActive = selectedRouting.value === 'TICKET'
+  const ticketTip = [
+    `Ticket Process (${s.ticketRouted} of ${s.total})`,
+    ...reasons.map(([reason, count]) => `${reason}: ${count}`),
+    ticketActive ? 'Click to show all processes' : 'Click to show only tickets',
+  ].join('\n')
+
+  // Barrier: median, since one stuck gate pulls the average up; clicking sorts slowest first
+  const { n, median, p90, average } = getGapStats(s.barrierGaps)
+  const barrierActive = sortKey.value === 'barrier'
+  const barrierTip = n
+    ? [`Median Barrier Time (${n} rows)`, `Slowest 10%: ${formatSeconds(p90)} or more`, `Average: ${average.toFixed(1)}s`,
+       barrierActive ? 'Click to sort by detection time' : 'Click to sort slowest first'].join('\n')
+    : 'Median Barrier Time (no rows)'
+
+  // Cars / Motorcycles: rows without a camera vehicle type are counted apart
+  const noType = s.total - s.cars - s.motorcycles
+  const vehicleTip = [
+    'Cars / Motorcycles',
+    `Cars: ${s.cars} (${getPercentage(s.cars, s.total)})`,
+    `Motorcycles: ${s.motorcycles} (${getPercentage(s.motorcycles, s.total)})`,
+    ...(noType ? [`No vehicle type: ${noType}`] : []),
+  ].join('\n')
+
+  // By Gate: opens the per-gate breakdown
+  const gateCount = gateBreakdown.value.length
+
   return [
-    { key: 'barrierAvg', cls: 'stat-barrier', icon: 'mdi-timer-outline', value: barrierValue(() => (gaps.reduce((sum, gap) => sum + gap, 0) / gaps.length).toFixed(1)), tip: `Avg Barrier Time (${gaps.length} rows)` },
-    { key: 'barrierMin', cls: 'stat-barrier', icon: 'mdi-arrow-down-bold-outline', value: barrierValue(() => Math.min(...gaps)), tip: 'Min Barrier Time' },
-    { key: 'barrierMax', cls: 'stat-barrier', icon: 'mdi-arrow-up-bold-outline', value: barrierValue(() => Math.max(...gaps)), tip: 'Max Barrier Time' },
-    { key: 'ticketed', cls: 'stat-ticketed', icon: 'mdi-ticket-confirmation-outline', value: s.ticketRouted, tip: `Ticket Process (${getPercentage(s.ticketRouted, s.total)})` },
+    { key: 'total', cls: 'stat-total', icon: 'mdi-format-list-numbered', value: s.total, tip: totalTip,
+      onClick: processFiltered ? () => { selectedRouting.value = 'ALL' } : null },
+    { key: 'vehicles', cls: 'stat-vehicles', icon: 'mdi-car-multiple', value: `${s.cars} / ${s.motorcycles}`, tip: vehicleTip },
+    { key: 'ticketed', cls: 'stat-ticketed', icon: 'mdi-ticket-confirmation-outline', value: getPercentage(s.ticketRouted, s.total), tip: ticketTip,
+      active: ticketActive, onClick: () => { selectedRouting.value = ticketActive ? 'ALL' : 'TICKET' } },
+    { key: 'barrier', cls: 'stat-barrier', icon: 'mdi-timer-outline', value: n ? formatSeconds(median) : '—', tip: barrierTip,
+      active: barrierActive, onClick: n ? () => {
+        if (barrierActive) { sortKey.value = 'time'; sortDir.value = 'DESC' } else { sortKey.value = 'barrier'; sortDir.value = 'DESC' }
+      } : null },
+    { key: 'gates', cls: 'stat-gates', icon: 'mdi-boom-gate-outline', value: gateCount,
+      tip: `By Gate (${gateCount} ${gateCount === 1 ? 'gate' : 'gates'})\n${showGateBreakdown.value ? 'Click to hide breakdown' : 'Click to show ticket % and barrier time per gate'}`,
+      active: showGateBreakdown.value, onClick: toggleGateBreakdown },
     // Server check KPIs, hidden for now
     // { key: 'checked', cls: 'stat-checked', icon: 'mdi-check-circle-outline', value: s.checkEligible ? getPercentage(s.checked, s.checkEligible) : '—', tip: `Entries With Server Check, Excl. Ticket (${s.checked}/${s.checkEligible})` },
     // { key: 'exitChecked', cls: 'stat-checked', icon: 'mdi-exit-run', value: s.exitCheckEligible ? getPercentage(s.exitChecked, s.exitCheckEligible) : '—', tip: `Exits With Server Check, Excl. Ticket (${s.exitChecked}/${s.exitCheckEligible})` },
@@ -1195,12 +1506,19 @@ const filteredComparisonList = computed(() => {
     })
   }
 
-  // 2. Sort by time
-  list = list.slice().sort((a, b) => {
-    const timeA = new Date(a.first_seen || 0).getTime()
-    const timeB = new Date(b.first_seen || 0).getTime()
-    return sortOrderTime.value === 'ASC' ? timeA - timeB : timeB - timeA
-  })
+  // 2. Sort by the chosen column; rows without a value go last, ties fall back to newest first
+  const column = SORT_COLUMNS[sortKey.value] || SORT_COLUMNS.time
+  const dir = sortDir.value === 'ASC' ? 1 : -1
+  const newestFirst = (a, b) => SORT_COLUMNS.time.value(b) - SORT_COLUMNS.time.value(a)
+  list = list
+    .map(row => ({ row, value: column.value(row) }))
+    .sort((a, b) => {
+      const aMissing = isMissingSortValue(a.value)
+      const bMissing = isMissingSortValue(b.value)
+      if (aMissing || bMissing) return aMissing === bMissing ? newestFirst(a.row, b.row) : (aMissing ? 1 : -1)
+      return dir * compareSortValues(a.value, b.value) || newestFirst(a.row, b.row)
+    })
+    .map(entry => entry.row)
 
   return list
 })
@@ -2013,7 +2331,9 @@ onUnmounted(() => {
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.4px;
-  white-space: nowrap;
+  white-space: pre; /* multi-line popups use \n in data-tip */
+  text-align: left;
+  line-height: 1.6;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
   transition: opacity 0.18s ease, transform 0.18s ease;
 }
@@ -2040,6 +2360,41 @@ onUnmounted(() => {
 .stat-checked .icon { color: #28a745; }
 .stat-checked { border-color: rgba(40, 167, 69, 0.25); background: rgba(40, 167, 69, 0.02); }
 .stat-checked:hover { border-color: rgba(40, 167, 69, 0.5); background: rgba(40, 167, 69, 0.05); }
+
+.stat-total .icon { color: #3b82f6; }
+.stat-total { border-color: rgba(59, 130, 246, 0.25); background: rgba(59, 130, 246, 0.02); }
+.stat-total:hover { border-color: rgba(59, 130, 246, 0.5); background: rgba(59, 130, 246, 0.05); }
+.stat-vehicles .icon { color: #a78bfa; }
+.stat-vehicles { border-color: rgba(167, 139, 250, 0.25); background: rgba(167, 139, 250, 0.02); }
+.stat-vehicles:hover { border-color: rgba(167, 139, 250, 0.5); background: rgba(167, 139, 250, 0.05); }
+
+.stat-gates .icon { color: #14b8a6; }
+.stat-gates { border-color: rgba(20, 184, 166, 0.25); background: rgba(20, 184, 166, 0.02); }
+.stat-gates:hover { border-color: rgba(20, 184, 166, 0.5); background: rgba(20, 184, 166, 0.05); }
+.stat-gates.stat-active { border-color: #14b8a6; background: rgba(20, 184, 166, 0.12); }
+
+/* Per-gate breakdown panel */
+.gate-breakdown-card { background: #1a1a1a; border: 1px solid #333; border-radius: 8px; padding: 14px 20px; margin-bottom: 20px; flex-shrink: 0; }
+.gate-breakdown-header { display: flex; align-items: center; gap: 8px; font-weight: 700; color: #14b8a6; margin-bottom: 10px; }
+.gate-breakdown-hint { font-weight: 500; font-size: 0.78rem; color: #888; margin-left: 6px; }
+.gate-breakdown-scroll { overflow-x: auto; max-height: 260px; overflow-y: auto; }
+.gate-breakdown-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+.gate-breakdown-table th { text-align: left; color: #aaa; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.5px; padding: 6px 10px; border-bottom: 1px solid #2a2a2a; white-space: nowrap; position: sticky; top: 0; background: #1a1a1a; }
+.gate-breakdown-table td { padding: 7px 10px; border-bottom: 1px solid #222; white-space: nowrap; }
+.gate-breakdown-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+.gate-row-clickable { cursor: pointer; }
+.gate-row-clickable:hover td { background: rgba(255, 255, 255, 0.03); }
+.gate-row-clickable:focus-visible { outline: 2px solid #ff9800; outline-offset: -2px; }
+.gate-row-active td { background: rgba(20, 184, 166, 0.12); }
+.gate-row-active td:first-child { box-shadow: inset 3px 0 0 #14b8a6; }
+
+.search-mode-select { min-width: 0; width: auto; }
+
+/* Clickable cards (filter or sort the table); active = that filter/sort is on */
+.stat-clickable { cursor: pointer; }
+.stat-clickable:focus-visible { outline: 2px solid #ff9800; outline-offset: 2px; }
+.stat-ticketed.stat-active { border-color: #f43f5e; background: rgba(244, 63, 94, 0.12); }
+.stat-barrier.stat-active { border-color: #eab308; background: rgba(234, 179, 8, 0.12); }
 
 .stat-barrier .icon { color: #eab308; }
 .stat-barrier { border-color: rgba(234, 179, 8, 0.25); background: rgba(234, 179, 8, 0.02); }
@@ -2383,6 +2738,21 @@ onUnmounted(() => {
 .light .stat-card::after { background: #111827; color: #fff; border-color: #111827; box-shadow: 0 8px 24px rgba(15, 23, 42, 0.25); }
 .light .stat-checked .icon { color: #15803d; }
 .light .stat-barrier .icon { color: #a16207; }
+.light .stat-total .icon { color: #1d4ed8; }
+.light .stat-ticketed.stat-active { border-color: #be123c; background: #fff1f2; }
+.light .stat-barrier.stat-active { border-color: #a16207; background: #fefce8; }
+.light .stat-clickable:focus-visible { outline-color: #c2410c; }
+.light .stat-vehicles .icon { color: #6d28d9; }
+.light .stat-gates .icon { color: #0f766e; }
+.light .stat-gates.stat-active { border-color: #0f766e; background: #f0fdfa; }
+.light .gate-breakdown-card { background: #fff; border-color: #d8dde3; }
+.light .gate-breakdown-header { color: #0f766e; }
+.light .gate-breakdown-hint { color: #6b7280; }
+.light .gate-breakdown-table th { background: #fff; color: #374151; border-bottom-color: #d8dde3; }
+.light .gate-breakdown-table td { border-bottom-color: #eef1f4; }
+.light .gate-row-clickable:hover td { background: #f8fafc; }
+.light .gate-row-active td { background: #f0fdfa; }
+.light .gate-row-active td:first-child { box-shadow: inset 3px 0 0 #0f766e; }
 .light .stat-ticketed .icon { color: #be123c; }
 
 /* Card, filters, search */
